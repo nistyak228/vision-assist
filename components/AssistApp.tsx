@@ -585,6 +585,7 @@ export function AssistApp() {
                 const nextLang = event.target.value as Language;
                 unlockSpeech();
                 stopListening();
+                stopSpeech();
                 setLanguage(nextLang);
                 if (nextLang === "kk-KZ") {
                   const resolved = resolveVoice("kk-KZ");
