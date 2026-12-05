@@ -1,7 +1,7 @@
 import type { Language } from "@/lib/types";
 
-export const VIBRATE_CAPTURE = 40;
-export const VIBRATE_ALERT = [100, 60, 100];
+export const VIBRATE_CAPTURE = 35;
+export const VIBRATE_ALERT = [90, 55, 90];
 
 type RecognitionResultEvent = {
   results: ArrayLike<ArrayLike<{ transcript: string }>>;
@@ -35,13 +35,12 @@ export function getSpeechRecognition(): (new () => SpeechRecognizer) | null {
   return host.SpeechRecognition ?? host.webkitSpeechRecognition ?? null;
 }
 
-/** Safe on iOS Safari and desktop browsers where navigator.vibrate is missing. */
 export function vibrate(pattern: number | number[]) {
   try {
     if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") return;
     navigator.vibrate(pattern);
   } catch {
-    // Vibration is optional feedback. A missing or blocked API should not stop the flow.
+    // Optional haptic feedback
   }
 }
 
@@ -50,10 +49,26 @@ function getSynth(): SpeechSynthesis | null {
   return window.speechSynthesis ?? null;
 }
 
-/* ---------- Voice resolution ---------- */
-
 let cachedVoices: SpeechSynthesisVoice[] = [];
 let voicesListenerAttached = false;
+const speakingListeners = new Set<(speaking: boolean) => void>();
+
+function notifySpeaking(active: boolean) {
+  speakingListeners.forEach((cb) => {
+    try {
+      cb(active);
+    } catch {
+      // ignore
+    }
+  });
+}
+
+export function subscribeSpeaking(listener: (speaking: boolean) => void) {
+  speakingListeners.add(listener);
+  return () => {
+    speakingListeners.delete(listener);
+  };
+}
 
 function normalizeLang(value: string) {
   return value.toLowerCase().replace(/_/g, "-");
@@ -66,7 +81,7 @@ function loadVoices(): SpeechSynthesisVoice[] {
     const list = synth.getVoices();
     if (list.length > 0) cachedVoices = list;
   } catch {
-    // Some embedded browsers throw here; keep the last known list.
+    // ignore
   }
   if (!voicesListenerAttached) {
     voicesListenerAttached = true;
@@ -80,21 +95,26 @@ function loadVoices(): SpeechSynthesisVoice[] {
         }
       });
     } catch {
-      // Older WebKit has no addEventListener on speechSynthesis.
+      // ignore
     }
   }
   return cachedVoices;
 }
 
-/**
- * Many phones ship without a Kazakh TTS voice. Kazakh is written in Cyrillic, so a Russian
- * voice pronounces it far better than an English one (which often stays silent on Cyrillic).
- */
 const VOICE_FALLBACKS: Record<Language, string[]> = {
-  "en-US": ["en-us", "en"],
+  "en-US": ["en-us", "en-gb", "en"],
   "ru-RU": ["ru-ru", "ru"],
   "kk-KZ": ["kk-kz", "kk", "ru-ru", "ru"],
 };
+
+function voiceQualityRank(voice: SpeechSynthesisVoice): number {
+  const name = voice.name.toLowerCase();
+  let score = 0;
+  if (/natural|neural|enhanced|premium|siri|google|microsoft/.test(name)) score += 4;
+  if (voice.localService) score += 2;
+  if (voice.default) score += 1;
+  return score;
+}
 
 function findVoice(voices: SpeechSynthesisVoice[], wanted: string) {
   const matches = voices.filter((voice) => {
@@ -102,13 +122,11 @@ function findVoice(voices: SpeechSynthesisVoice[], wanted: string) {
     return wanted.includes("-") ? lang === wanted : lang === wanted || lang.startsWith(`${wanted}-`);
   });
   if (matches.length === 0) return null;
-  // Prefer on-device voices: network voices can stall on weak mobile connections.
-  return matches.find((voice) => voice.localService) ?? matches.find((voice) => voice.default) ?? matches[0];
+  return [...matches].sort((a, b) => voiceQualityRank(b) - voiceQualityRank(a))[0];
 }
 
 export type ResolvedVoice = {
   voice: SpeechSynthesisVoice | null;
-  /** BCP-47 tag to put on the utterance. Matches the voice when we had to fall back. */
   lang: string;
   native: boolean;
 };
@@ -122,21 +140,13 @@ export function resolveVoice(lang: Language): ResolvedVoice {
       return { voice, lang: native ? lang : voice.lang, native };
     }
   }
-  // Voices not loaded yet (common on first call in Chrome) or nothing matched:
-  // let the engine pick its default voice. For Kazakh, ask for Russian so iOS does not stay silent.
   if (lang === "kk-KZ" && voices.length > 0) return { voice: null, lang: "ru-RU", native: false };
   return { voice: null, lang, native: voices.length === 0 };
 }
 
-/* ---------- Unlock and speak ---------- */
-
 let unlocked = false;
 let speakToken = 0;
 
-/**
- * iOS Safari and some Android builds only allow speech that starts inside a user gesture.
- * Call this from the first tap; a silent utterance unlocks later async speech.
- */
 export function unlockSpeech() {
   const synth = getSynth();
   if (!synth || unlocked) return;
@@ -151,9 +161,9 @@ export function unlockSpeech() {
   }
 }
 
-/** Cancel anything queued or playing. */
 export function stopSpeech() {
   speakToken += 1;
+  notifySpeaking(false);
   const synth = getSynth();
   if (!synth) return;
   try {
@@ -163,7 +173,7 @@ export function stopSpeech() {
   }
 }
 
-/** Remove characters that speech engines read aloud literally or that break prosody. */
+/** Add subtle breathing pauses after sentence punctuation for more natural cadence. */
 export function cleanForSpeech(text: string) {
   return text
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -184,30 +194,37 @@ export function speak(text: string, lang: Language) {
   const utterance = new SpeechSynthesisUtterance(cleaned);
   utterance.lang = resolved.lang;
   if (resolved.voice) utterance.voice = resolved.voice;
-  utterance.rate = 0.95;
-  utterance.pitch = 1;
+  utterance.rate = lang === "kk-KZ" ? 0.94 : 1.0;
+  utterance.pitch = resolved.voice ? 1.02 : 1.0;
   utterance.volume = 1;
 
+  utterance.onstart = () => {
+    if (token === speakToken) notifySpeaking(true);
+  };
+  utterance.onend = () => {
+    if (token === speakToken) notifySpeaking(false);
+  };
+  utterance.onerror = () => {
+    if (token === speakToken) notifySpeaking(false);
+  };
+
   const start = () => {
-    // A newer speak() or stopSpeech() call superseded this one.
     if (token !== speakToken) return;
     try {
       if (synth.paused) synth.resume();
       synth.speak(utterance);
     } catch {
-      // Ignore speech engine failures; the transcript stays on screen.
+      notifySpeaking(false);
     }
   };
 
-  // Chromium drops an utterance spoken in the same turn as cancel().
-  // Speak immediately when idle so a tap still counts as the user gesture on iOS.
   if (synth.speaking || synth.pending) {
     try {
       synth.cancel();
     } catch {
       // ignore
     }
-    window.setTimeout(start, 80);
+    window.setTimeout(start, 45);
     return;
   }
   start();

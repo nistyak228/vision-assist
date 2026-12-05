@@ -6,9 +6,11 @@ import { copy, languageOptions, type Copy } from "@/lib/i18n";
 import { WARN_GLARE_PERCENT, type QualityReport } from "@/lib/quality";
 import {
   getSpeechRecognition,
+  resolveVoice,
   speak,
   speechForResult,
   stopSpeech,
+  subscribeSpeaking,
   unlockSpeech,
   vibrate,
   VIBRATE_ALERT,
@@ -49,20 +51,21 @@ function metricsLine(text: Copy, quality: QualityReport, passed: boolean) {
 
 function IconText() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-6 w-6">
-      <path fill="currentColor" d="M4 5h16v2.4H13.2V19h-2.4V7.4H4V5Z" />
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
+      <path fill="currentColor" d="M4 5h16v2.2H13.1V19h-2.2V7.2H4V5Z" />
     </svg>
   );
 }
 
 function IconAround() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-6 w-6">
-      <circle cx="12" cy="12" r="3" fill="currentColor" />
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
+      <circle cx="12" cy="12" r="2.8" fill="currentColor" />
       <path
         fill="none"
         stroke="currentColor"
         strokeWidth="2"
+        strokeLinecap="round"
         d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M18 6l-1.6 1.6M7.6 16.4 6 18"
       />
     </svg>
@@ -71,16 +74,16 @@ function IconAround() {
 
 function IconSearch() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-6 w-6">
-      <circle cx="10.5" cy="10.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="2.2" />
-      <path stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" d="M15 15.2 20 20" />
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
+      <circle cx="10.5" cy="10.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="2.1" />
+      <path stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" d="M15 15.2 20 20" />
     </svg>
   );
 }
 
 function IconMic() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-6 w-6">
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
       <rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" />
       <path fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" d="M6.5 11a5.5 5.5 0 0 0 11 0M12 16.5V21" />
     </svg>
@@ -89,7 +92,7 @@ function IconMic() {
 
 function IconSpeaker() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-6 w-6">
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
       <path fill="currentColor" d="M4 9h3.2L12 5.2v13.6L7.2 15H4V9Z" />
       <path fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" d="M15.2 9.2a3.4 3.4 0 0 1 0 5.6M17.6 7a6.2 6.2 0 0 1 0 10" />
     </svg>
@@ -123,6 +126,16 @@ function IconFlipCamera() {
   );
 }
 
+function SpeakingBars() {
+  return (
+    <span className="inline-flex h-3.5 items-center gap-0.5" aria-hidden="true">
+      <span className="h-3 w-1 rounded-full bg-sun animate-ios-wave" style={{ animationDelay: "0ms" }} />
+      <span className="h-3 w-1 rounded-full bg-sun animate-ios-wave" style={{ animationDelay: "160ms" }} />
+      <span className="h-3 w-1 rounded-full bg-sun animate-ios-wave" style={{ animationDelay: "320ms" }} />
+    </span>
+  );
+}
+
 export function AssistApp() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -136,6 +149,8 @@ export function AssistApp() {
   const objectInputRef = useRef<HTMLInputElement>(null);
   const cameraAnnouncedRef = useRef(false);
   const lastCameraErrorRef = useRef<string>("");
+  const flashTimerRef = useRef<number | null>(null);
+  const focusTimerRef = useRef<number | null>(null);
 
   const [language, setLanguage] = useState<Language>("ru-RU");
   const [mode, setMode] = useState<Mode | null>(null);
@@ -146,6 +161,7 @@ export function AssistApp() {
   const [facing, setFacing] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
   const [flash, setFlash] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
@@ -161,6 +177,8 @@ export function AssistApp() {
   autoSpeakRef.current = autoSpeak;
   const text = copy[language];
   const currentResult = history[activeIndex] ?? null;
+
+  useEffect(() => subscribeSpeaking(setSpeaking), []);
 
   const speakIfEnabled = useCallback((phrase: string, lang: Language, force = false) => {
     if (!force && !autoSpeakRef.current) return;
@@ -289,6 +307,8 @@ export function AssistApp() {
       startId.current += 1;
       abortRef.current?.abort();
       recognitionRef.current?.abort();
+      if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+      if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
       stopStream();
     };
   }, [preferredFacing, startCamera, stopStream]);
@@ -297,6 +317,13 @@ export function AssistApp() {
     recognitionRef.current?.abort();
     recognitionRef.current = null;
     setListening(false);
+  }, []);
+
+  const focusTargetInput = useCallback(() => {
+    if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
+    focusTimerRef.current = window.setTimeout(() => {
+      objectInputRef.current?.focus();
+    }, 30);
   }, []);
 
   const runCapture = useCallback(
@@ -310,7 +337,7 @@ export function AssistApp() {
 
       if (nextMode === "find_object" && !objectName) {
         speakIfEnabled(textNow.needTarget, lang);
-        window.setTimeout(() => objectInputRef.current?.focus(), 0);
+        focusTargetInput();
         return;
       }
 
@@ -331,7 +358,8 @@ export function AssistApp() {
       setBanner(null);
       vibrate(VIBRATE_CAPTURE);
       setFlash(true);
-      window.setTimeout(() => setFlash(false), 140);
+      if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = window.setTimeout(() => setFlash(false), 160);
 
       let captured: ReturnType<typeof captureFrame>;
       try {
@@ -425,7 +453,7 @@ export function AssistApp() {
         if (id === requestId.current) setBusy(false);
       }
     },
-    [speakIfEnabled, stopListening],
+    [focusTargetInput, speakIfEnabled, stopListening],
   );
 
   const startVoice = useCallback(() => {
@@ -437,7 +465,7 @@ export function AssistApp() {
     if (!Recognition) {
       setBanner({ tone: "info", message: textNow.voiceUnsupported });
       speakIfEnabled(textNow.voiceUnsupported, lang);
-      objectInputRef.current?.focus();
+      focusTargetInput();
       return;
     }
 
@@ -461,7 +489,7 @@ export function AssistApp() {
       const latest = copy[languageRef.current];
       setBanner({ tone: "info", message: latest.voiceFailed });
       speakIfEnabled(latest.voiceFailed, languageRef.current);
-      objectInputRef.current?.focus();
+      focusTargetInput();
     };
     recognition.onend = () => setListening(false);
     recognitionRef.current = recognition;
@@ -474,13 +502,17 @@ export function AssistApp() {
     } catch {
       setBanner({ tone: "info", message: textNow.voiceFailed });
       speakIfEnabled(textNow.voiceFailed, lang);
-      objectInputRef.current?.focus();
+      focusTargetInput();
     }
-  }, [runCapture, speakIfEnabled, stopListening]);
+  }, [focusTargetInput, runCapture, speakIfEnabled, stopListening]);
 
   function repeatAudio() {
     unlockSpeech();
     setMenuOpen(false);
+    if (speaking) {
+      stopSpeech();
+      return;
+    }
     const activeSpoken = currentResult?.spokenText || lastSpoken;
     const activeLang = currentResult?.lang || lastLang || language;
     if (!activeSpoken) {
@@ -494,9 +526,7 @@ export function AssistApp() {
     unlockSpeech();
     setAutoSpeak((prev) => {
       const next = !prev;
-      if (!next) {
-        stopSpeech();
-      }
+      if (!next) stopSpeech();
       return next;
     });
   }
@@ -511,20 +541,35 @@ export function AssistApp() {
   const showResultCard = Boolean(currentResult) && !(mode === "find_object" && !busy && !target.trim());
 
   return (
-    <div className="min-h-[var(--app-height,100dvh)] bg-zinc-950 md:flex md:items-center md:justify-center md:p-4">
-      <div className="relative flex h-[var(--app-height,100dvh)] w-full flex-col overflow-hidden bg-black text-white md:h-[min(860px,calc(var(--app-height,100dvh)-2rem))] md:max-w-[430px] md:rounded-[2.25rem] md:border md:border-white/15 md:shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
-        <header className="relative z-40 flex shrink-0 items-center justify-between gap-2 border-b border-white/15 bg-zinc-950/95 px-3 pb-2 pt-[max(0.65rem,env(safe-area-inset-top))]">
-          <div className="flex min-w-0 items-center gap-2">
+    <div className="min-h-[var(--app-height,100dvh)] bg-[#050507] md:flex md:items-center md:justify-center md:p-5">
+      <div className="relative flex h-[var(--app-height,100dvh)] w-full flex-col overflow-hidden bg-black text-[#f5f5f7] md:h-[min(860px,calc(var(--app-height,100dvh)-2.5rem))] md:max-w-[430px] md:rounded-[40px] md:border md:border-white/15 md:shadow-[0_28px_90px_rgba(0,0,0,0.85)]">
+        {/* iOS Glass Header */}
+        <header className="relative z-40 flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#141418]/80 px-3.5 pb-2.5 pt-[max(0.7rem,env(safe-area-inset-top))] backdrop-blur-xl">
+          <div className="flex min-w-0 items-center gap-2.5">
             <span
               aria-hidden="true"
-              className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                busy ? "animate-pulse bg-sun" : cameraReady ? "bg-emerald-400" : "bg-zinc-500"
+              className={`h-2.5 w-2.5 shrink-0 rounded-full transition-colors duration-300 ${
+                busy
+                  ? "animate-pulse bg-sun shadow-[0_0_10px_rgba(255,214,10,0.7)]"
+                  : speaking
+                    ? "bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.7)]"
+                    : cameraReady
+                      ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.5)]"
+                      : "bg-zinc-600"
               }`}
             />
             <div className="min-w-0">
-              <h1 className="truncate text-base font-bold leading-none tracking-tight">Vision Assist</h1>
-              <p className="mt-0.5 truncate text-[11px] font-medium text-white/60">
-                {cameraReady ? facingLabel : startingCamera ? text.cameraStarting : text.cameraOn}
+              <h1 className="truncate text-[15px] font-semibold leading-none tracking-tight text-white">
+                Vision Assist
+              </h1>
+              <p className="mt-1 truncate text-[11px] font-medium text-white/55">
+                {speaking
+                  ? text.speakItem
+                  : cameraReady
+                    ? facingLabel
+                    : startingCamera
+                      ? text.cameraStarting
+                      : text.cameraOn}
               </p>
             </div>
           </div>
@@ -537,15 +582,22 @@ export function AssistApp() {
               id="language"
               value={language}
               onChange={(event) => {
+                const nextLang = event.target.value as Language;
                 unlockSpeech();
                 stopListening();
-                setLanguage(event.target.value as Language);
+                setLanguage(nextLang);
+                if (nextLang === "kk-KZ") {
+                  const resolved = resolveVoice("kk-KZ");
+                  if (!resolved.native) {
+                    setBanner({ tone: "info", message: copy["kk-KZ"].speechVoiceMissing });
+                  }
+                }
               }}
-              className="h-10 min-w-[7.75rem] rounded-xl border border-white/20 bg-white px-2.5 text-xs font-bold text-black sm:text-sm"
-              style={{ colorScheme: "light" }}
+              className="ios-press h-9 rounded-full border border-white/15 bg-white/10 px-3 text-xs font-semibold text-white backdrop-blur-md hover:bg-white/15"
+              style={{ colorScheme: "dark" }}
             >
               {languageOptions.map((option) => (
-                <option key={option.value} value={option.value} lang={option.value}>
+                <option key={option.value} value={option.value} lang={option.value} className="bg-zinc-900 text-white">
                   {option.label}
                 </option>
               ))}
@@ -556,35 +608,35 @@ export function AssistApp() {
               aria-expanded={menuOpen}
               aria-label={text.menuLabel}
               onClick={() => setMenuOpen((prev) => !prev)}
-              className={`flex h-10 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition ${
+              className={`ios-press flex h-9 w-9 items-center justify-center rounded-full border backdrop-blur-md ${
                 menuOpen
                   ? "border-sun bg-sun text-black"
-                  : "border-white/20 bg-zinc-900 text-white hover:bg-zinc-800"
+                  : "border-white/15 bg-white/10 text-white hover:bg-white/15"
               }`}
             >
               <IconMenu open={menuOpen} />
-              <span className="hidden sm:inline">{text.menuLabel}</span>
             </button>
           </div>
         </header>
 
+        {/* iOS Action Popover Menu */}
         {menuOpen ? (
           <div
             role="menu"
-            className="absolute inset-x-3 top-[4.15rem] z-50 rounded-2xl border border-white/20 bg-zinc-900/98 p-3 shadow-2xl backdrop-blur-md"
+            className="animate-ios-pop absolute inset-x-3 top-[3.95rem] z-50 rounded-3xl border border-white/15 bg-[#1c1c20]/90 p-2.5 shadow-ios backdrop-blur-2xl"
           >
-            <div className="grid grid-cols-1 gap-2">
+            <div className="grid grid-cols-1 gap-1.5">
               <button
                 type="button"
                 role="menuitem"
                 onClick={flipCamera}
-                className="flex min-h-11 w-full items-center justify-between rounded-xl bg-zinc-800 px-3.5 text-left text-sm font-bold text-white hover:bg-zinc-700"
+                className="ios-press flex min-h-11 w-full items-center justify-between rounded-2xl bg-white/[0.06] px-3.5 text-left text-sm font-medium text-white hover:bg-white/[0.11]"
               >
-                <span className="flex items-center gap-2">
+                <span className="flex items-center gap-2.5">
                   <IconFlipCamera />
                   {text.switchCamera}
                 </span>
-                <span className="rounded-lg bg-white/10 px-2 py-0.5 text-xs text-sun">
+                <span className="rounded-full bg-sun/15 px-2.5 py-0.5 text-xs font-semibold text-sun">
                   {facing === "user" ? text.frontCamera : text.rearCamera}
                 </span>
               </button>
@@ -594,12 +646,12 @@ export function AssistApp() {
                 role="menuitemcheckbox"
                 aria-checked={autoSpeak}
                 onClick={toggleAutoSpeak}
-                className="flex min-h-11 w-full items-center justify-between rounded-xl bg-zinc-800 px-3.5 text-left text-sm font-bold text-white hover:bg-zinc-700"
+                className="ios-press flex min-h-11 w-full items-center justify-between rounded-2xl bg-white/[0.06] px-3.5 text-left text-sm font-medium text-white hover:bg-white/[0.11]"
               >
                 <span>{text.autoSpeakLabel}</span>
                 <span
-                  className={`rounded-lg px-2.5 py-0.5 text-xs font-extrabold ${
-                    autoSpeak ? "bg-emerald-400 text-black" : "bg-zinc-700 text-white/75"
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                    autoSpeak ? "bg-emerald-400/90 text-black" : "bg-white/10 text-white/65"
                   }`}
                 >
                   {autoSpeak
@@ -623,15 +675,16 @@ export function AssistApp() {
                   setMenuOpen(false);
                   void startCamera(preferredFacing, false);
                 }}
-                className="flex min-h-11 w-full items-center justify-between rounded-xl bg-zinc-800 px-3.5 text-left text-sm font-bold text-white hover:bg-zinc-700"
+                className="ios-press flex min-h-11 w-full items-center justify-between rounded-2xl bg-white/[0.06] px-3.5 text-left text-sm font-medium text-white hover:bg-white/[0.11]"
               >
                 <span>{text.restartCamera}</span>
-                <span className="text-xs text-white/60">↻</span>
+                <span className="text-sm text-white/60">↻</span>
               </button>
             </div>
           </div>
         ) : null}
 
+        {/* Camera Viewport */}
         <main
           className="relative min-h-0 flex-1 bg-black"
           onClick={() => {
@@ -647,33 +700,45 @@ export function AssistApp() {
             aria-label={facingLabel}
           />
 
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/45 to-transparent"
+          />
+
           {cameraReady ? (
-            <div className="pointer-events-none absolute inset-6 z-10" aria-hidden="true">
-              <div className="relative h-full w-full rounded-2xl">
-                <span className="absolute left-0 top-0 h-5 w-5 rounded-tl-lg border-l-2 border-t-2 border-sun/80" />
-                <span className="absolute right-0 top-0 h-5 w-5 rounded-tr-lg border-r-2 border-t-2 border-sun/80" />
-                <span className="absolute bottom-0 left-0 h-5 w-5 rounded-bl-lg border-b-2 border-l-2 border-sun/80" />
-                <span className="absolute bottom-0 right-0 h-5 w-5 rounded-br-lg border-b-2 border-r-2 border-sun/80" />
+            <div className="pointer-events-none absolute inset-7 z-10" aria-hidden="true">
+              <div className="relative h-full w-full rounded-3xl">
+                <span className="absolute left-0 top-0 h-5 w-5 rounded-tl-xl border-l-2 border-t-2 border-white/55" />
+                <span className="absolute right-0 top-0 h-5 w-5 rounded-tr-xl border-r-2 border-t-2 border-white/55" />
+                <span className="absolute bottom-0 left-0 h-5 w-5 rounded-bl-xl border-b-2 border-l-2 border-white/55" />
+                <span className="absolute bottom-0 right-0 h-5 w-5 rounded-br-xl border-b-2 border-r-2 border-white/55" />
               </div>
             </div>
           ) : null}
 
-          {flash ? <div className="pointer-events-none absolute inset-0 z-20 bg-white/75" aria-hidden="true" /> : null}
+          {flash ? (
+            <div
+              className="pointer-events-none absolute inset-0 z-20 bg-white/60 transition-opacity duration-150"
+              aria-hidden="true"
+            />
+          ) : null}
 
           {banner ? (
             <div
               role={banner.tone === "alert" ? "alert" : "status"}
-              className={`absolute inset-x-3 top-3 z-30 rounded-2xl border-2 border-white px-4 py-3 shadow-xl backdrop-blur-md ${
-                banner.tone === "alert" ? "bg-[#7f1d1d]/95" : "bg-[#3f3200]/95"
+              className={`animate-ios-sheet absolute inset-x-3 top-3 z-30 rounded-3xl border px-4 py-3 shadow-ios-card backdrop-blur-xl ${
+                banner.tone === "alert"
+                  ? "border-red-400/35 bg-red-950/85 text-white"
+                  : "border-white/15 bg-[#1c1c20]/88 text-white"
               }`}
             >
-              <p className="text-sm font-bold leading-snug sm:text-base">{banner.message}</p>
-              {banner.detail ? <p className="mt-1 text-xs font-semibold text-white/90">{banner.detail}</p> : null}
+              <p className="text-sm font-semibold leading-snug">{banner.message}</p>
+              {banner.detail ? <p className="mt-1 text-xs font-medium text-white/75">{banner.detail}</p> : null}
               <div className="mt-2.5 flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => setBanner(null)}
-                  className="min-h-10 rounded-xl bg-white px-3.5 text-xs font-bold text-black sm:text-sm"
+                  className="ios-press min-h-9 rounded-full bg-white/15 px-3.5 text-xs font-semibold text-white hover:bg-white/25"
                 >
                   {text.dismiss}
                 </button>
@@ -681,7 +746,7 @@ export function AssistApp() {
                   <button
                     type="button"
                     onClick={() => void runCapture(mode)}
-                    className="min-h-10 rounded-xl bg-sun px-3.5 text-xs font-bold text-black sm:text-sm"
+                    className="ios-press min-h-9 rounded-full bg-sun px-3.5 text-xs font-bold text-black hover:brightness-105"
                   >
                     {text.retry}
                   </button>
@@ -691,17 +756,18 @@ export function AssistApp() {
           ) : null}
 
           {busy ? (
-            <div className="absolute inset-x-4 top-1/2 z-20 -translate-y-1/2 text-center" aria-live="polite">
-              <p className="inline-block rounded-2xl border border-white/20 bg-black/90 px-5 py-3 text-base font-bold shadow-xl backdrop-blur-md sm:text-lg">
-                {text.analyzing}
-              </p>
+            <div className="animate-ios-pop absolute inset-x-4 top-1/2 z-20 -translate-y-1/2 text-center" aria-live="polite">
+              <div className="inline-flex items-center gap-2.5 rounded-full border border-white/15 bg-[#1c1c20]/85 px-5 py-3 text-sm font-semibold text-white shadow-ios backdrop-blur-xl">
+                <span className="h-2.5 w-2.5 animate-ping rounded-full bg-sun" aria-hidden="true" />
+                <span>{text.analyzing}</span>
+              </div>
             </div>
           ) : null}
 
           {!cameraReady ? (
-            <div className="absolute inset-0 z-30 flex items-center justify-center bg-black px-6">
-              <div className="w-full max-w-sm text-center">
-                <p className="mb-5 text-base font-bold leading-snug sm:text-lg">
+            <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#09090b] px-6">
+              <div className="animate-ios-sheet w-full max-w-sm rounded-3xl border border-white/10 bg-[#16161a]/90 p-6 text-center shadow-ios backdrop-blur-xl">
+                <p className="mb-5 text-base font-semibold leading-snug text-white">
                   {startingCamera ? text.cameraStarting : banner?.message || text.cameraStart}
                 </p>
                 <button
@@ -711,7 +777,7 @@ export function AssistApp() {
                     void startCamera(preferredFacing, false);
                   }}
                   disabled={startingCamera}
-                  className="min-h-13 w-full rounded-2xl bg-sun px-5 py-3.5 text-base font-bold text-black disabled:opacity-60 sm:text-lg"
+                  className="ios-press min-h-12 w-full rounded-2xl bg-sun px-5 py-3 text-base font-bold text-black shadow-lg disabled:opacity-50"
                 >
                   {text.cameraStart}
                 </button>
@@ -724,15 +790,21 @@ export function AssistApp() {
           </p>
         </main>
 
+        {/* Result Sheet */}
         {showResultCard && currentResult ? (
-          <section aria-live="polite" className="shrink-0 border-t border-white/15 bg-zinc-950 px-3 py-2">
-            <div className="mb-1 flex items-center justify-between gap-2">
+          <section
+            aria-live="polite"
+            className="animate-ios-sheet shrink-0 border-t border-white/10 bg-[#141418]/92 px-3.5 py-2.5 backdrop-blur-xl"
+          >
+            <div className="mb-1.5 flex items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-white/75">{text.transcriptLabel}</h2>
+                <h2 className="text-[11px] font-semibold uppercase tracking-wider text-white/60">
+                  {text.transcriptLabel}
+                </h2>
                 <button
                   type="button"
                   onClick={() => setResultCollapsed((prev) => !prev)}
-                  className="rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white/80 hover:bg-white/20"
+                  className="ios-press rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-white/80 hover:bg-white/15"
                 >
                   {resultCollapsed ? text.expand : text.collapse}
                 </button>
@@ -746,8 +818,8 @@ export function AssistApp() {
                           setActiveIndex(idx);
                           setResultCollapsed(false);
                         }}
-                        className={`h-5 min-w-5 rounded-md px-1.5 text-[11px] font-bold transition ${
-                          idx === activeIndex ? "bg-sun text-black" : "bg-white/10 text-white/75 hover:bg-white/20"
+                        className={`ios-press h-5 min-w-5 rounded-full px-1.5 text-[11px] font-bold ${
+                          idx === activeIndex ? "bg-sun text-black" : "bg-white/10 text-white/70 hover:bg-white/15"
                         }`}
                       >
                         {idx + 1}
@@ -758,70 +830,83 @@ export function AssistApp() {
               </div>
 
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] font-semibold text-white/60">{currentResult.latencySec}</span>
-                <p
-                  className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                <span className="text-[11px] font-medium text-white/50">{currentResult.latencySec}</span>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                     currentResult.confidence === "low"
-                      ? "bg-[#7f1d1d] text-white"
+                      ? "bg-red-500/25 text-red-200 border border-red-400/30"
                       : currentResult.confidence === "medium"
-                        ? "bg-sun text-black"
-                        : "bg-white text-black"
+                        ? "bg-sun/20 text-sun border border-sun/35"
+                        : "bg-emerald-400/20 text-emerald-200 border border-emerald-400/30"
                   }`}
                 >
-                  {text.confidenceLabel}: {confidenceLabel}
-                </p>
+                  {confidenceLabel}
+                </span>
               </div>
             </div>
 
             {!resultCollapsed ? (
               <>
-                <p className="transcript-scroll max-h-24 overflow-y-auto pr-1 text-sm font-semibold leading-snug sm:text-base">
+                <p className="transcript-scroll max-h-24 overflow-y-auto pr-1 text-sm font-medium leading-relaxed text-white sm:text-[15px]">
                   {currentResult.spoken_response}
                 </p>
                 {currentResult.quality_issue ? (
-                  <p className="mt-1 text-xs leading-snug text-sun">
-                    <span className="font-bold">{text.qualityLabel}: </span>
+                  <p className="mt-1.5 text-xs leading-snug text-sun/95">
+                    <span className="font-semibold">{text.qualityLabel}: </span>
                     {currentResult.quality_issue}
                   </p>
                 ) : null}
                 {currentResult.camera_tip ? (
-                  <p className="mt-1 text-xs leading-snug text-sun">
-                    <span className="font-bold">{text.tipLabel}: </span>
+                  <p className="mt-1 text-xs leading-snug text-white/75">
+                    <span className="font-semibold text-white/90">{text.tipLabel}: </span>
                     {currentResult.camera_tip}
                   </p>
                 ) : null}
-                <div className="mt-1.5 flex items-center justify-between gap-2">
-                  <p className="truncate text-xs font-semibold text-white/65">{currentResult.metrics}</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setHistory([]);
-                      setActiveIndex(0);
-                    }}
-                    className="shrink-0 rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white/80 hover:bg-white/20"
-                  >
-                    {text.clearResult}
-                  </button>
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <p className="truncate text-[11px] font-medium text-white/50">{currentResult.metrics}</p>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        unlockSpeech();
+                        speak(currentResult.spokenText, currentResult.lang);
+                      }}
+                      className="ios-press rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-white/85 hover:bg-white/15"
+                    >
+                      {text.speakItem}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHistory([]);
+                        setActiveIndex(0);
+                      }}
+                      className="ios-press rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-white/70 hover:bg-white/15"
+                    >
+                      {text.clearResult}
+                    </button>
+                  </div>
                 </div>
               </>
             ) : null}
           </section>
         ) : mode !== "find_object" ? (
-          <p className="shrink-0 border-t border-white/15 bg-zinc-950 px-3 py-2 text-xs font-semibold leading-snug text-white/85 sm:text-sm">
+          <p className="shrink-0 border-t border-white/10 bg-[#141418]/90 px-3.5 py-2 text-xs font-medium text-white/75 backdrop-blur-xl">
             {text.hint}
           </p>
         ) : null}
 
-        <footer className="shrink-0 border-t border-white/15 bg-zinc-950 px-3 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
+        {/* iOS Dock Controls */}
+        <footer className="shrink-0 border-t border-white/10 bg-[#141418]/90 px-3.5 pt-2.5 pb-[max(0.7rem,env(safe-area-inset-bottom))] backdrop-blur-xl">
           {mode === "find_object" ? (
             <form
-              className="mb-2 rounded-2xl border border-white/15 bg-zinc-900/90 p-2"
+              className="animate-ios-sheet mb-2.5 rounded-3xl border border-white/10 bg-white/[0.06] p-2.5"
               onSubmit={(event) => {
                 event.preventDefault();
-                void runCapture("find_object");
+                void runCapture("find_object", targetRef.current);
               }}
             >
-              <label htmlFor="target-object" className="mb-1 block text-xs font-bold uppercase tracking-wide text-white/80">
+              <label htmlFor="target-object" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-white/60">
                 {text.objectLabel}
               </label>
               <div className="flex gap-2">
@@ -829,26 +914,30 @@ export function AssistApp() {
                   ref={objectInputRef}
                   id="target-object"
                   value={target}
-                  onChange={(event) => setTarget(event.target.value)}
+                  onChange={(event) => {
+                    setTarget(event.target.value);
+                    targetRef.current = event.target.value;
+                  }}
                   placeholder={text.objectPlaceholder}
                   autoComplete="off"
                   enterKeyHint="search"
-                  className="h-11 min-w-0 flex-1 rounded-xl border-2 border-white bg-white px-3 text-base font-semibold text-black placeholder:text-black/50"
-                  style={{ colorScheme: "light" }}
+                  className="h-10 min-w-0 flex-1 rounded-2xl border border-white/15 bg-black/45 px-3.5 text-sm font-medium text-white placeholder:text-white/40 focus:border-sun"
                 />
                 <button
                   type="button"
                   onClick={() => (listening ? stopListening() : startVoice())}
                   aria-pressed={listening}
                   aria-label={listening ? text.stopListening : text.voiceInput}
-                  className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-black ${listening ? "bg-sun" : "bg-white"}`}
+                  className={`ios-press grid h-10 w-10 shrink-0 place-items-center rounded-2xl ${
+                    listening ? "bg-sun text-black" : "bg-white/12 text-white hover:bg-white/20"
+                  }`}
                 >
                   <IconMic />
                 </button>
                 <button
                   type="submit"
                   disabled={busy || !cameraReady}
-                  className="min-h-11 shrink-0 rounded-xl bg-sun px-4 text-sm font-bold text-black disabled:opacity-60"
+                  className="ios-press min-h-10 shrink-0 rounded-2xl bg-sun px-4 text-xs font-bold text-black disabled:opacity-45 sm:text-sm"
                 >
                   {text.lookForIt}
                 </button>
@@ -864,7 +953,7 @@ export function AssistApp() {
                       targetRef.current = preset;
                       void runCapture("find_object", preset);
                     }}
-                    className="rounded-lg border border-white/15 bg-zinc-800 px-2.5 py-1 text-xs font-semibold text-white/90 transition hover:border-sun hover:text-sun disabled:opacity-50"
+                    className="ios-press rounded-full border border-white/10 bg-white/[0.07] px-3 py-1 text-xs font-medium text-white/85 hover:border-sun/60 hover:text-sun disabled:opacity-45"
                   >
                     {preset}
                   </button>
@@ -898,14 +987,16 @@ export function AssistApp() {
                       setMode("find_object");
                       if (!targetRef.current.trim()) {
                         speakIfEnabled(text.needTarget, language);
-                        window.setTimeout(() => objectInputRef.current?.focus(), 0);
+                        focusTargetInput();
                         return;
                       }
                     }
                     void runCapture(value);
                   }}
-                  className={`flex min-h-[4rem] touch-manipulation flex-col items-center justify-center gap-1 rounded-2xl px-1 text-center text-xs font-bold leading-tight text-black transition disabled:opacity-50 ${
-                    selected ? "bg-sun ring-2 ring-white" : "bg-white hover:bg-zinc-100"
+                  className={`ios-press flex min-h-[3.85rem] touch-manipulation flex-col items-center justify-center gap-1 rounded-2xl px-1.5 text-center text-xs font-semibold leading-tight transition disabled:opacity-45 ${
+                    selected
+                      ? "bg-sun text-black shadow-[0_4px_18px_rgba(255,214,10,0.28)]"
+                      : "bg-white/[0.11] text-white hover:bg-white/[0.17]"
                   }`}
                 >
                   <Icon />
@@ -918,10 +1009,10 @@ export function AssistApp() {
           <button
             type="button"
             onClick={repeatAudio}
-            className="mt-2 flex min-h-11 w-full touch-manipulation items-center justify-center gap-2 rounded-2xl border-2 border-sun bg-white text-sm font-bold text-black transition hover:bg-zinc-100 sm:text-base"
+            className="ios-press mt-2 flex min-h-11 w-full touch-manipulation items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/[0.08] text-sm font-semibold text-white hover:bg-white/[0.14]"
           >
-            <IconSpeaker />
-            {text.repeat}
+            {speaking ? <SpeakingBars /> : <IconSpeaker />}
+            <span>{text.repeat}</span>
           </button>
         </footer>
       </div>
