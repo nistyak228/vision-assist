@@ -548,7 +548,7 @@ export function AssistApp() {
           <div className="flex min-w-0 items-center gap-2.5">
             <span
               aria-hidden="true"
-              className={`h-2.5 w-2.5 shrink-0 rounded-full transition-colors duration-300 ${
+              className={`hidden h-2.5 w-2.5 shrink-0 rounded-full transition-colors duration-300 ${
                 busy
                   ? "animate-pulse bg-sun shadow-[0_0_10px_rgba(255,214,10,0.7)]"
                   : speaking
