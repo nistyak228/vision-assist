@@ -759,7 +759,7 @@ export function AssistApp() {
           {busy ? (
             <div className="animate-ios-pop absolute inset-x-4 top-1/2 z-20 -translate-y-1/2 text-center" aria-live="polite">
               <div className="inline-flex items-center gap-2.5 rounded-full border border-white/15 bg-[#1c1c20]/85 px-5 py-3 text-sm font-semibold text-white shadow-ios backdrop-blur-xl">
-                <span className="h-2.5 w-2.5 animate-ping rounded-full bg-[#FBBF24]" aria-hidden="true" />
+                <span className="h-2.5 w-2.5 animate-ping rounded-full bg-sun" aria-hidden="true" />
                 <span>{text.analyzing}</span>
               </div>
             </div>
