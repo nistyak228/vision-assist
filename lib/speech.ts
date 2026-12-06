@@ -326,7 +326,7 @@ export function speak(text: string, lang: Language) {
       await audio.play();
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
-      if (token === speakToken) speakWithBrowser(cleaned, lang, token);
+      if (token === speakToken) notifySpeaking(false);
     }
   })();
 }
