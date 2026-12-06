@@ -2,13 +2,13 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Sholu",
+  title: "SäuleAI",
   description: "Camera assistant that reads text, describes surroundings, and finds objects aloud.",
-  applicationName: "Sholu",
+  applicationName: "SäuleAI",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "Sholu",
+    title: "SäuleAI",
   },
 };
 

@@ -560,7 +560,7 @@ export function AssistApp() {
             />
             <div className="min-w-0">
               <h1 className="truncate text-[15px] font-semibold leading-none tracking-tight text-white">
-                Sholu
+                SäuleAI
               </h1>
               <p className="mt-1 truncate text-[11px] font-medium text-white/55">
                 {speaking
