@@ -146,6 +146,33 @@ export function resolveVoice(lang: Language): ResolvedVoice {
 
 let unlocked = false;
 let speakToken = 0;
+let activeAudio: HTMLAudioElement | null = null;
+let activeAudioUrl: string | null = null;
+let activeAbort: AbortController | null = null;
+
+function cleanupAudio() {
+  if (activeAbort) {
+    activeAbort.abort();
+    activeAbort = null;
+  }
+  if (activeAudio) {
+    try {
+      activeAudio.pause();
+      activeAudio.src = "";
+    } catch {
+      // ignore
+    }
+    activeAudio = null;
+  }
+  if (activeAudioUrl) {
+    try {
+      URL.revokeObjectURL(activeAudioUrl);
+    } catch {
+      // ignore
+    }
+    activeAudioUrl = null;
+  }
+}
 
 export function unlockSpeech() {
   const synth = getSynth();
@@ -163,6 +190,7 @@ export function unlockSpeech() {
 
 export function stopSpeech() {
   speakToken += 1;
+  cleanupAudio();
   notifySpeaking(false);
   const synth = getSynth();
   if (!synth) return;
@@ -173,7 +201,6 @@ export function stopSpeech() {
   }
 }
 
-/** Add subtle breathing pauses after sentence punctuation for more natural cadence. */
 export function cleanForSpeech(text: string) {
   return text
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -184,12 +211,13 @@ export function cleanForSpeech(text: string) {
     .trim();
 }
 
-export function speak(text: string, lang: Language) {
+function speakWithBrowser(cleaned: string, lang: Language, token: number) {
   const synth = getSynth();
-  const cleaned = cleanForSpeech(text);
-  if (!synth || !cleaned) return;
+  if (!synth) {
+    notifySpeaking(false);
+    return;
+  }
 
-  const token = ++speakToken;
   const resolved = resolveVoice(lang);
   const utterance = new SpeechSynthesisUtterance(cleaned);
   utterance.lang = resolved.lang;
@@ -228,6 +256,79 @@ export function speak(text: string, lang: Language) {
     return;
   }
   start();
+}
+
+export function speak(text: string, lang: Language) {
+  const cleaned = cleanForSpeech(text);
+  if (!cleaned) return;
+
+  const token = ++speakToken;
+  cleanupAudio();
+
+  const synth = getSynth();
+  if (synth) {
+    try {
+      synth.cancel();
+    } catch {
+      // ignore
+    }
+  }
+
+  const controller = new AbortController();
+  activeAbort = controller;
+
+  void (async () => {
+    try {
+      const response = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({ text: cleaned, lang }),
+      });
+
+      if (token !== speakToken) return;
+      if (!response.ok) {
+        speakWithBrowser(cleaned, lang, token);
+        return;
+      }
+
+      const blob = await response.blob();
+      if (token !== speakToken || blob.size === 0) {
+        speakWithBrowser(cleaned, lang, token);
+        return;
+      }
+
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      activeAudio = audio;
+      activeAudioUrl = url;
+
+      audio.onplay = () => {
+        if (token === speakToken) notifySpeaking(true);
+      };
+      audio.onended = () => {
+        if (activeAudioUrl === url) {
+          try {
+            URL.revokeObjectURL(url);
+          } catch {
+            // ignore
+          }
+          activeAudioUrl = null;
+        }
+        if (activeAudio === audio) activeAudio = null;
+        if (token === speakToken) notifySpeaking(false);
+      };
+      audio.onerror = () => {
+        cleanupAudio();
+        if (token === speakToken) speakWithBrowser(cleaned, lang, token);
+      };
+
+      await audio.play();
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (token === speakToken) speakWithBrowser(cleaned, lang, token);
+    }
+  })();
 }
 
 export function speechForResult(spokenResponse: string, cameraTip: string, confidence: string) {
