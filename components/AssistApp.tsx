@@ -552,9 +552,9 @@ export function AssistApp() {
                 busy
                   ? "animate-pulse bg-[#FBBF24] shadow-[0_0_12px_rgba(245,158,11,0.65)]"
                   : speaking
-                    ? "bg-[#FBBF24] shadow-[0_0_12px_rgba(245,158,11,0.65)]"
+                    ? "bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.7)]"
                     : cameraReady
-                      ? "bg-[#FBBF24] shadow-[0_0_12px_rgba(245,158,11,0.65)]"
+                      ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.5)]"
                       : "bg-zinc-600"
               }`}
             />
