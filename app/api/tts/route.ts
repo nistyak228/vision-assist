@@ -1,28 +1,18 @@
 import { NextResponse } from "next/server";
+import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { isLanguage, type Language } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-const DEFAULT_VOICE_ID = "21m00Tcm4TlvDq8ikWAM";
-
-function voiceIdForLanguage(lang: Language): string {
-  if (lang === "ru-RU") {
-    return process.env.ELEVENLABS_VOICE_RU?.trim() || process.env.ELEVENLABS_VOICE_ID?.trim() || DEFAULT_VOICE_ID;
-  }
-  if (lang === "kk-KZ") {
-    return process.env.ELEVENLABS_VOICE_KK?.trim() || process.env.ELEVENLABS_VOICE_RU?.trim() || process.env.ELEVENLABS_VOICE_ID?.trim() || DEFAULT_VOICE_ID;
-  }
-  return process.env.ELEVENLABS_VOICE_EN?.trim() || process.env.ELEVENLABS_VOICE_ID?.trim() || DEFAULT_VOICE_ID;
+function voiceForLanguage(lang: Language): string {
+  if (lang === "kk-KZ") return "kk-KZ-AigulNeural";
+  if (lang === "en-US") return "en-US-AriaNeural";
+  return "ru-RU-SvetlanaNeural";
 }
 
 export async function POST(request: Request) {
-  const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
-  if (!apiKey) {
-    return NextResponse.json({ error: "ELEVENLABS_API_KEY not configured" }, { status: 503 });
-  }
-
   let body: unknown;
   try {
     body = await request.json();
@@ -38,32 +28,22 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid text length" }, { status: 400 });
   }
 
-  const voiceId = voiceIdForLanguage(lang);
-
+  const tts = new MsEdgeTTS();
   try {
-    const upstream = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "xi-api-key": apiKey,
-        Accept: "audio/mpeg",
-      },
-      body: JSON.stringify({
-        text: rawText,
-        model_id: "eleven_multilingual_v2",
-        voice_settings: {
-          stability: 0.5,
-          similarity_boost: 0.75,
-        },
-      }),
-    });
+    await tts.setMetadata(voiceForLanguage(lang), OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    const { audioStream } = tts.toStream(rawText);
 
-    if (!upstream.ok) {
-      return NextResponse.json({ error: "Upstream TTS error" }, { status: upstream.status });
+    const chunks: Buffer[] = [];
+    for await (const chunk of audioStream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    const audioBuffer = Buffer.concat(chunks);
+
+    if (audioBuffer.length === 0) {
+      return NextResponse.json({ error: "Empty TTS audio" }, { status: 502 });
     }
 
-    const audioBuffer = await upstream.arrayBuffer();
-    return new NextResponse(audioBuffer, {
+    return new NextResponse(new Uint8Array(audioBuffer), {
       status: 200,
       headers: {
         "Content-Type": "audio/mpeg",
@@ -72,5 +52,11 @@ export async function POST(request: Request) {
     });
   } catch {
     return NextResponse.json({ error: "TTS request failed" }, { status: 502 });
+  } finally {
+    try {
+      tts.close();
+    } catch {
+      // ignore
+    }
   }
 }
