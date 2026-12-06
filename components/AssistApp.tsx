@@ -550,7 +550,7 @@ export function AssistApp() {
               aria-hidden="true"
               className={`h-2.5 w-2.5 shrink-0 rounded-full transition-colors duration-300 ${
                 busy
-                  ? "animate-pulse bg-[#FBBF24] shadow-[0_0_12px_rgba(245,158,11,0.65)]"
+                  ? "animate-pulse bg-sun shadow-[0_0_10px_rgba(255,214,10,0.7)]"
                   : speaking
                     ? "bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.7)]"
                     : cameraReady
@@ -759,7 +759,7 @@ export function AssistApp() {
           {busy ? (
             <div className="animate-ios-pop absolute inset-x-4 top-1/2 z-20 -translate-y-1/2 text-center" aria-live="polite">
               <div className="inline-flex items-center gap-2.5 rounded-full border border-white/15 bg-[#1c1c20]/85 px-5 py-3 text-sm font-semibold text-white shadow-ios backdrop-blur-xl">
-                <span className="h-2.5 w-2.5 animate-ping rounded-full bg-[#FBBF24]" aria-hidden="true" />
+                <span className="h-2.5 w-2.5 animate-ping rounded-full bg-sun" aria-hidden="true" />
                 <span>{text.analyzing}</span>
               </div>
             </div>
