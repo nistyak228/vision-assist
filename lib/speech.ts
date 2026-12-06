@@ -288,13 +288,13 @@ export function speak(text: string, lang: Language) {
 
       if (token !== speakToken) return;
       if (!response.ok) {
-        speakWithBrowser(cleaned, lang, token);
+        notifySpeaking(false);
         return;
       }
 
       const blob = await response.blob();
       if (token !== speakToken || blob.size === 0) {
-        speakWithBrowser(cleaned, lang, token);
+        if (token === speakToken) notifySpeaking(false);
         return;
       }
 
@@ -320,7 +320,7 @@ export function speak(text: string, lang: Language) {
       };
       audio.onerror = () => {
         cleanupAudio();
-        if (token === speakToken) speakWithBrowser(cleaned, lang, token);
+        if (token === speakToken) notifySpeaking(false);
       };
 
       await audio.play();
