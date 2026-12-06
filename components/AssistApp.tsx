@@ -719,7 +719,7 @@ export function AssistApp() {
 
           {flash ? (
             <div
-              className="pointer-events-none absolute inset-0 z-20 bg-white/60 transition-opacity duration-150"
+              className="pointer-events-none absolute inset-0 z-20 bg-black/35 transition-opacity duration-150"
               aria-hidden="true"
             />
           ) : null}
